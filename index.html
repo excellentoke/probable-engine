@@ -1,0 +1,1624 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0f14" />
+  <link rel="manifest" href="./manifest.json" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Kamera Time & Location Marker</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%230b0f14'/%3E%3Cpath d='M8 7l1.5-2h5L16 7h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h3z' fill='none' stroke='%2338bdf8' stroke-width='1.6'/%3E%3Ccircle cx='12' cy='12' r='3.2' fill='none' stroke='%2338bdf8' stroke-width='1.6'/%3E%3C/svg%3E" />
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --panel: #151c26;
+      --panel-2: #1c2634;
+      --line: #263141;
+      --txt: #f5f8fc;
+      --muted: #9aa7b8;
+      --accent: #38bdf8;
+      --ok: #34d399;
+      --warn: #fbbf24;
+      --err: #f87171;
+      --safe-t: env(safe-area-inset-top, 0px);
+      --safe-b: env(safe-area-inset-bottom, 0px);
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { height: 100%; }
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--txt);
+      overflow: hidden;
+      user-select: none;
+    }
+    .stage { position: fixed; inset: 0; background: #000; }
+    #video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      transition: transform 0.2s ease;
+    }
+    #video.mirrored { transform: scaleX(-1); }
+
+    /* RATIO MASK */
+    .ratio-mask {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .ratio-mask[hidden] { display: none; }
+    .ratio-mask.horizontal { flex-direction: row; }
+    .ratio-bar {
+      background: rgba(0, 0, 0, 0.65);
+      backdrop-filter: blur(2px);
+      flex-shrink: 0;
+      transition: width 0.18s ease, height 0.18s ease;
+    }
+    .ratio-frame {
+      flex: 1;
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      box-sizing: border-box;
+    }
+
+    /* GRID GUIDE */
+    .grid-guide {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 3;
+      background-image:
+        linear-gradient(to right, rgba(255,255,255,0.2) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255,255,255,0.2) 1px, transparent 1px);
+      background-size: 33.333% 33.333%;
+    }
+    .grid-guide[hidden] { display: none; }
+
+    /* TOP BAR */
+    .topbar {
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      padding: calc(10px + var(--safe-t)) 14px 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+      background: linear-gradient(to bottom, rgba(0,0,0,0.72), transparent);
+      z-index: 6;
+    }
+    .pills { display: flex; gap: 6px; flex-wrap: wrap; max-width: 65%; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(15, 23, 32, 0.8);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255,255,255,0.15);
+      color: var(--txt);
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 6px 11px;
+      border-radius: 999px;
+      max-width: 100%;
+    }
+    .pill .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); flex-shrink: 0; }
+    .pill[data-kind="loading"] .dot { background: var(--warn); animation: pulse 1.2s infinite; }
+    .pill[data-kind="ready"]   .dot { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+    .pill[data-kind="off"]     .dot { background: var(--err); }
+    .pill .txt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+    .top-actions { display: flex; align-items: center; gap: 7px; flex-shrink: 0; }
+    .icon-btn {
+      width: 38px; height: 38px;
+      border-radius: 50%;
+      border: 1px solid rgba(255,255,255,0.18);
+      background: rgba(15, 23, 32, 0.8);
+      color: var(--txt);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+      transition: transform 0.12s, background 0.15s, border-color 0.15s;
+    }
+    .icon-btn:active { transform: scale(0.92); }
+    .icon-btn[aria-pressed="true"] {
+      background: rgba(56, 189, 248, 0.24);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    .icon-btn svg { width: 18px; height: 18px; }
+
+    /* SUB TOOLBAR: QUICK ACTIONS & RATIO */
+    .sub-toolbar {
+      position: absolute;
+      top: calc(58px + var(--safe-t));
+      left: 14px;
+      right: 14px;
+      z-index: 6;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      pointer-events: auto;
+    }
+    .quick-edit { display: flex; gap: 5px; flex-wrap: wrap; }
+    .quick-edit button {
+      border: 1px solid rgba(255,255,255,0.22);
+      border-radius: 999px;
+      background: rgba(15,23,32,0.8);
+      backdrop-filter: blur(8px);
+      color: #fff;
+      padding: 6px 11px;
+      font: inherit;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .quick-edit button:active { transform: scale(0.96); }
+    .quick-edit button.mic-active {
+      background: rgba(248, 113, 113, 0.28);
+      border-color: var(--err);
+      color: #fecaca;
+      animation: pulse 1.2s infinite;
+    }
+
+    .ratio-menu {
+      display: flex;
+      gap: 3px;
+      padding: 4px;
+      border: 1px solid rgba(255,255,255,0.2);
+      border-radius: 999px;
+      background: rgba(15,23,32,0.84);
+      backdrop-filter: blur(8px);
+    }
+    .ratio-menu button {
+      border: 0;
+      border-radius: 999px;
+      padding: 5px 9px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+    .ratio-menu button.active { background: var(--accent); color: #06283d; }
+
+    /* DRAGGABLE HUD PREVIEW */
+    .hud {
+      position: absolute;
+      left: 5%;
+      top: 66%;
+      max-width: 88%;
+      z-index: 5;
+      pointer-events: auto;
+      touch-action: none;
+      cursor: grab;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px dashed rgba(255, 255, 255, 0.32);
+      background: rgba(0, 0, 0, 0.18);
+      text-shadow: 0 1px 4px rgba(0,0,0,0.92), 0 0 2px rgba(0,0,0,0.95);
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .hud:active, .hud.dragging {
+      cursor: grabbing;
+      border-color: var(--accent);
+      background: rgba(56, 189, 248, 0.16);
+    }
+    .hud-drag-hint {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 10px;
+      font-weight: 700;
+      color: rgba(255,255,255,0.75);
+      background: rgba(15, 23, 32, 0.72);
+      padding: 2px 7px;
+      border-radius: 999px;
+      margin-bottom: 4px;
+    }
+    .hud-tag {
+      display: block;
+      font-size: 11.5px;
+      font-weight: 800;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 2px;
+    }
+    .hud-tag:empty { display: none; }
+    .hud-place { font-size: 14.5px; font-weight: 700; letter-spacing: 0.2px; line-height: 1.3; }
+    .hud-place:empty { display: none; }
+    .hud-date  { font-size: 12px; color: rgba(255,255,255,0.92); margin-top: 2px; }
+    .hud-date:empty { display: none; }
+    .hud-time  { font-size: 30px; font-weight: 800; line-height: 1.08; margin-top: 3px; font-variant-numeric: tabular-nums; }
+    .hud-time:empty { display: none; }
+    .hud-loc {
+      margin-top: 4px;
+      font-size: 11.5px;
+      color: rgba(255,255,255,0.92);
+      line-height: 1.35;
+    }
+    .hud-loc:empty { display: none; }
+
+    /* FLASH */
+    .flash {
+      position: absolute; inset: 0;
+      background: #fff;
+      opacity: 0;
+      pointer-events: none;
+      z-index: 8;
+    }
+    .flash.go { animation: flashAnim 0.28s ease-out; }
+    @keyframes flashAnim { 0% { opacity: 0.85; } 100% { opacity: 0; } }
+
+    /* ERROR PANEL */
+    .error-panel {
+      position: absolute;
+      inset: 0;
+      z-index: 9;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      gap: 12px;
+      padding: 28px;
+      background: var(--bg);
+    }
+    .error-panel[hidden] { display: none; }
+    .error-panel svg { width: 52px; height: 52px; fill: var(--warn); }
+    .error-panel h2 { font-size: 18px; }
+    .error-panel p { color: var(--muted); font-size: 14px; line-height: 1.6; max-width: 340px; }
+
+    /* CONTROLS BOTTOM */
+    .controls {
+      position: fixed;
+      left: 0; right: 0; bottom: 0;
+      padding: 14px 28px calc(18px + var(--safe-b));
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      max-width: 480px;
+      margin: 0 auto;
+      z-index: 6;
+    }
+    .controls-bg {
+      position: fixed;
+      left: 0; right: 0; bottom: 0;
+      height: calc(120px + var(--safe-b));
+      background: linear-gradient(to top, rgba(0,0,0,0.85), transparent);
+      pointer-events: none;
+      z-index: 5;
+    }
+    .ctl { background: none; border: none; color: var(--txt); cursor: pointer; display: flex; align-items: center; justify-content: center; }
+    .ctl.shutter {
+      width: 74px; height: 74px;
+      border-radius: 50%;
+      border: 4px solid rgba(255,255,255,0.9);
+      background: rgba(255,255,255,0.12);
+    }
+    .ctl.shutter .inner {
+      width: 56px; height: 56px;
+      border-radius: 50%;
+      background: #fff;
+      transition: transform 0.12s;
+    }
+    .ctl.shutter:active .inner { transform: scale(0.88); }
+    .ctl.side {
+      width: 50px; height: 50px;
+      border-radius: 50%;
+      background: rgba(21, 28, 38, 0.85);
+      border: 1px solid rgba(255,255,255,0.18);
+      position: relative;
+      overflow: visible;
+    }
+    .ctl.side:active { transform: scale(0.94); }
+    .thumb-preview {
+      width: 100%; height: 100%;
+      object-fit: cover;
+      border-radius: 50%;
+    }
+    .thumb-preview[hidden] { display: none; }
+    .thumb-badge {
+      position: absolute;
+      top: -4px; right: -4px;
+      background: var(--accent);
+      color: #06283d;
+      font-size: 10.5px;
+      font-weight: 800;
+      min-width: 19px;
+      height: 19px;
+      padding: 0 5px;
+      border-radius: 999px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.5);
+    }
+
+    /* MODAL SHEET */
+    .sheet-backdrop {
+      position: fixed; inset: 0;
+      background: rgba(0,0,0,0.72);
+      backdrop-filter: blur(4px);
+      z-index: 20;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      opacity: 0;
+      transition: opacity 0.25s ease;
+    }
+    .sheet-backdrop.open { opacity: 1; }
+    .sheet-backdrop[hidden] { display: none; }
+    .sheet {
+      width: 100%;
+      max-width: 520px;
+      background: var(--panel);
+      border-radius: 20px 20px 0 0;
+      border-top: 1px solid var(--line);
+      padding: 18px 18px calc(22px + var(--safe-b));
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      max-height: 90dvh;
+      overflow-y: auto;
+      transform: translateY(100%);
+      transition: transform 0.25s ease;
+    }
+    .sheet-backdrop.open .sheet { transform: translateY(0); }
+    .sheet-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .sheet-head h3 { font-size: 17px; }
+    .field { display: flex; flex-direction: column; gap: 6px; }
+    .field > span { font-size: 13px; font-weight: 600; color: var(--muted); }
+    .field small { font-size: 11.5px; color: var(--muted); }
+    .field-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .voice-input-row {
+      display: flex;
+      gap: 8px;
+      align-items: stretch;
+      width: 100%;
+    }
+    .voice-input-row .form-input { flex: 1; min-width: 0; }
+    .voice-field-btn {
+      border: 1px solid rgba(56, 189, 248, 0.4);
+      border-radius: 10px;
+      background: rgba(56, 189, 248, 0.14);
+      color: var(--accent);
+      padding: 0 12px;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      white-space: nowrap;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .voice-field-btn.listening {
+      border-color: var(--err);
+      background: rgba(248, 113, 113, 0.2);
+      color: #fecaca;
+      animation: pulse 1.1s infinite;
+    }
+    .form-input {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--panel-2);
+      color: var(--txt);
+      font-size: 14px;
+      outline: none;
+    }
+    .form-input:focus { border-color: var(--accent); }
+    input[type="color"].form-input {
+      height: 42px;
+      padding: 4px 6px;
+      cursor: pointer;
+    }
+    .seg-group {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+    }
+    .seg-btn {
+      padding: 9px 6px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--panel-2);
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .seg-btn:active { transform: scale(0.96); }
+    .toggle-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      background: var(--panel-2);
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+    }
+    .toggle-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 4px 0;
+      font-size: 13.5px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .toggle-row input { width: 18px; height: 18px; accent-color: var(--accent); }
+    .btn-primary {
+      padding: 12px;
+      border-radius: 10px;
+      border: none;
+      background: var(--accent);
+      color: #06283d;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-primary:active { filter: brightness(0.92); }
+    .btn-ghost {
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--panel-2);
+      color: var(--txt);
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-sm {
+      padding: 9px 12px;
+      border-radius: 10px;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      background: rgba(56, 189, 248, 0.14);
+      color: var(--accent);
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .row-btns { display: flex; gap: 8px; }
+    .row-btns > button { flex: 1; }
+    .preview-img {
+      width: 100%;
+      max-height: 55dvh;
+      object-fit: contain;
+      border-radius: 12px;
+      background: #000;
+      border: 1px solid var(--line);
+    }
+    .meta { font-size: 11.5px; color: var(--muted); line-height: 1.4; text-align: center; }
+
+    /* TOAST */
+    .toast {
+      position: fixed;
+      left: 50%;
+      top: calc(105px + var(--safe-t));
+      transform: translateX(-50%);
+      background: rgba(21, 28, 38, 0.96);
+      border: 1px solid var(--line);
+      color: var(--txt);
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 9px 16px;
+      border-radius: 999px;
+      z-index: 40;
+      max-width: 88vw;
+      text-align: center;
+      box-shadow: 0 6px 20px rgba(0,0,0,0.45);
+    }
+    .toast[hidden] { display: none; }
+
+    /* GALLERY */
+    .gallery-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      width: 100%;
+    }
+    .gallery-item {
+      position: relative;
+      aspect-ratio: 1;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      cursor: pointer;
+    }
+    .gallery-item img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    .gallery-item .delete-btn {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      border: none;
+      background: rgba(239, 68, 68, 0.9);
+      color: white;
+      font-size: 12px;
+      font-weight: bold;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .empty-state {
+      text-align: center;
+      padding: 28px 12px;
+      color: var(--muted);
+      font-size: 13.5px;
+    }
+  </style>
+</head>
+
+<body>
+  <!-- STAGE KAMERA -->
+  <div class="stage" id="cameraStage">
+    <video id="video" autoplay playsinline muted></video>
+    <canvas id="captureCanvas" hidden></canvas>
+
+    <!-- RATIO MASK -->
+    <div class="ratio-mask" id="ratioMask" hidden>
+      <div class="ratio-bar" id="ratioBar1"></div>
+      <div class="ratio-frame" id="ratioFrame"></div>
+      <div class="ratio-bar" id="ratioBar2"></div>
+    </div>
+
+    <!-- GRID GUIDE -->
+    <div class="grid-guide" id="gridGuide" hidden></div>
+
+    <!-- DRAGGABLE HUD PREVIEW -->
+    <div class="hud" id="hudPreview" title="Geser watermark ke posisi mana saja">
+      <div class="hud-drag-hint">✥ Geser bebas</div>
+      <div class="hud-tag" id="hudCustomTag"></div>
+      <div class="hud-place" id="hudPlace"></div>
+      <div class="hud-date" id="hudDate"></div>
+      <div class="hud-time" id="hudTime"></div>
+      <div class="hud-loc" id="hudCoord"></div>
+    </div>
+
+    <div class="flash" id="flashEffect"></div>
+
+    <!-- TOP BAR -->
+    <div class="topbar">
+      <div class="pills">
+        <div class="pill" id="statusPill" data-kind="loading">
+          <span class="dot"></span>
+          <span class="txt" id="statusText">Memulai...</span>
+        </div>
+      </div>
+      <div class="top-actions">
+        <button class="icon-btn" id="btnGrid" title="Grid Rule of Thirds" aria-pressed="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="3" width="18" height="18" rx="2"/>
+            <path d="M9 3v18M15 3v18M3 9h18M3 15h18"/>
+          </svg>
+        </button>
+        <button class="icon-btn" id="btnRefreshLocation" title="Perbarui Lokasi GPS">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/>
+            <circle cx="12" cy="10" r="3"/>
+          </svg>
+        </button>
+        <button class="icon-btn" id="btnSettings" title="Pengaturan">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- SUB TOOLBAR: QUICK VOICE, PREVIEW & RATIO -->
+    <div class="sub-toolbar">
+      <div class="quick-edit">
+        <button id="btnQuickVoicePlace" title="Sebutkan nama tempat dengan suara">🎤 Ubah Tempat</button>
+        <button id="btnPreviewRender">Preview</button>
+      </div>
+      <div class="ratio-menu" id="ratioMenu">
+        <button data-ratio="3:4">3:4</button>
+        <button data-ratio="9:16">9:16</button>
+        <button data-ratio="12:18">12:18</button>
+      </div>
+    </div>
+
+    <!-- CONTROLS BOTTOM -->
+    <div class="controls-bg"></div>
+    <div class="controls">
+      <button class="ctl side" id="btnSwitchCam" title="Ganti Kamera Depan/Belakang">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M20 11A8.1 8.1 0 0 0 4.5 9M4 5v4h4"/>
+          <path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/>
+        </svg>
+      </button>
+
+      <button class="ctl shutter" id="btnShutter" title="Ambil Foto">
+        <div class="inner"></div>
+      </button>
+
+      <button class="ctl side" id="btnOpenGalleryThumb" title="Buka Galeri">
+        <svg id="galleryEmptyIcon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="3" y="3" width="18" height="18" rx="2"/>
+          <circle cx="8.5" cy="8.5" r="1.5"/>
+          <path d="M21 15l-5-5L5 21"/>
+        </svg>
+        <img class="thumb-preview" id="galleryThumbnail" src="" alt="Galeri" hidden />
+        <span class="thumb-badge" id="galleryBadge">0</span>
+      </button>
+    </div>
+
+    <!-- TOAST -->
+    <div class="toast" id="toastNotification" hidden></div>
+
+    <!-- MODAL SHEET -->
+    <div class="sheet-backdrop" id="sheetBackdrop" hidden>
+      <div class="sheet" id="sheetContent"></div>
+    </div>
+
+    <!-- PANEL ERROR -->
+    <div class="error-panel" id="errorPanel" hidden>
+      <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>
+      <h2>Kamera Tidak Dapat Diakses</h2>
+      <p id="errorPanelText"></p>
+      <button class="btn-primary" id="btnRetry">Coba Lagi</button>
+    </div>
+  </div>
+
+  <input type="file" id="importFileInput" accept="application/json" hidden />
+
+<script>
+const el = {
+  stage: document.getElementById('cameraStage'),
+  video: document.getElementById('video'),
+  captureCanvas: document.getElementById('captureCanvas'),
+  ratioMask: document.getElementById('ratioMask'),
+  ratioBar1: document.getElementById('ratioBar1'),
+  ratioBar2: document.getElementById('ratioBar2'),
+  ratioFrame: document.getElementById('ratioFrame'),
+  gridGuide: document.getElementById('gridGuide'),
+  hudPreview: document.getElementById('hudPreview'),
+  hudCustomTag: document.getElementById('hudCustomTag'),
+  hudPlace: document.getElementById('hudPlace'),
+  hudDate: document.getElementById('hudDate'),
+  hudTime: document.getElementById('hudTime'),
+  hudCoord: document.getElementById('hudCoord'),
+  flashEffect: document.getElementById('flashEffect'),
+  statusPill: document.getElementById('statusPill'),
+  statusText: document.getElementById('statusText'),
+  btnGrid: document.getElementById('btnGrid'),
+  btnRefreshLocation: document.getElementById('btnRefreshLocation'),
+  btnSettings: document.getElementById('btnSettings'),
+  btnQuickVoicePlace: document.getElementById('btnQuickVoicePlace'),
+  btnPreviewRender: document.getElementById('btnPreviewRender'),
+  ratioMenu: document.getElementById('ratioMenu'),
+  btnSwitchCam: document.getElementById('btnSwitchCam'),
+  btnShutter: document.getElementById('btnShutter'),
+  btnOpenGalleryThumb: document.getElementById('btnOpenGalleryThumb'),
+  galleryEmptyIcon: document.getElementById('galleryEmptyIcon'),
+  galleryThumbnail: document.getElementById('galleryThumbnail'),
+  galleryBadge: document.getElementById('galleryBadge'),
+  toastNotification: document.getElementById('toastNotification'),
+  sheetBackdrop: document.getElementById('sheetBackdrop'),
+  sheetContent: document.getElementById('sheetContent'),
+  errorPanel: document.getElementById('errorPanel'),
+  errorPanelText: document.getElementById('errorPanelText'),
+  btnRetry: document.getElementById('btnRetry'),
+  importFileInput: document.getElementById('importFileInput')
+};
+
+let stream = null;
+let facingMode = 'environment';
+let currentLocation = null;
+let currentPlaceName = '';
+let activeRecognition = null;
+
+const ALLOWED_RATIOS = ['3:4', '9:16', '12:18'];
+
+const DEFAULT_SETTINGS = {
+  ratio: '3:4',
+  grid: false,
+  watermarkX: 0.05, // Proporsi 0.0 - 0.95 dalam area frame aktif
+  watermarkY: 0.72, // Proporsi 0.0 - 0.95 dalam area frame aktif
+  fontSize: 32,
+  fontMin: 18,
+  fontMax: 72,
+  textColor: '#ffffff',
+  strokeColor: '#000000',
+  showTime: true,
+  showDate: true,
+  showCoordinate: true,
+  showAddress: true,
+  customText: '',
+  customPlaceOverride: '',
+  jpgQuality: 0.85
+};
+
+let settings = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+const CACHE_KEY = 'nominatim_cache_v1';
+const CACHE_EXPIRE_MS = 1000 * 60 * 60 * 24 * 3;
+
+function getCache() {
+  try { return JSON.parse(localStorage.getItem(CACHE_KEY)) || {}; }
+  catch (e) { return {}; }
+}
+function saveCache(cache) {
+  try { localStorage.setItem(CACHE_KEY, JSON.stringify(cache)); }
+  catch (e) {}
+}
+function makeLatLngKey(lat, lng) {
+  return `${lat.toFixed(4)}_${lng.toFixed(4)}`;
+}
+
+function showToast(msg) {
+  el.toastNotification.textContent = msg;
+  el.toastNotification.hidden = false;
+  clearTimeout(showToast.timer);
+  showToast.timer = setTimeout(() => { el.toastNotification.hidden = true; }, 3200);
+}
+
+function setStatus(kind, text) {
+  el.statusPill.dataset.kind = kind;
+  el.statusText.textContent = text;
+}
+
+function triggerFlash() {
+  el.flashEffect.classList.remove('go');
+  void el.flashEffect.offsetWidth;
+  el.flashEffect.classList.add('go');
+}
+
+function loadSettings() {
+  try {
+    const s = JSON.parse(localStorage.getItem('app_settings_v2'));
+    if (s) settings = { ...DEFAULT_SETTINGS, ...s };
+    if (!ALLOWED_RATIOS.includes(settings.ratio)) {
+      settings.ratio = '3:4';
+    }
+  } catch (e) {
+    settings = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
+  }
+  applySettingsToUI();
+}
+
+function saveSettings(silent = false) {
+  localStorage.setItem('app_settings_v2', JSON.stringify(settings));
+  applySettingsToUI();
+  if (!silent) showToast('Pengaturan tersimpan!');
+}
+
+window.resetSettings = function() {
+  if (confirm('Reset semua pengaturan kembali ke bawaan?')) {
+    settings = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
+    saveSettings(true);
+    showToast('Pengaturan direset ke bawaan!');
+  }
+};
+
+function validateFontSize(value) {
+  let fs = Number(value);
+  if (isNaN(fs)) fs = DEFAULT_SETTINGS.fontSize;
+  return Math.min(settings.fontMax, Math.max(settings.fontMin, fs));
+}
+
+function validateQuality(value) {
+  let q = Number(value);
+  if (isNaN(q)) q = DEFAULT_SETTINGS.jpgQuality;
+  return Math.min(1, Math.max(0.1, q));
+}
+
+// HITUNG DIMENSI FRAME AKTIF DI LAYAR SESUAI RASIO (3:4, 9:16, 12:18)
+function getActiveFrameRect() {
+  const ratioStr = ALLOWED_RATIOS.includes(settings.ratio) ? settings.ratio : '3:4';
+  const [rw, rh] = ratioStr.split(':').map(Number);
+  const targetRatio = rw / rh;
+  const stageW = window.innerWidth;
+  const stageH = window.innerHeight;
+  const stageRatio = stageW / stageH;
+
+  if (stageRatio > targetRatio) {
+    const frameW = stageH * targetRatio;
+    const left = (stageW - frameW) / 2;
+    return { left, top: 0, width: frameW, height: stageH, horizontal: true };
+  } else {
+    const frameH = stageW / targetRatio;
+    const top = (stageH - frameH) / 2;
+    return { left: 0, top, width: stageW, height: frameH, horizontal: false };
+  }
+}
+
+function updateRatioMask() {
+  const ratioStr = settings.ratio;
+  el.ratioMenu.querySelectorAll('button').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.ratio === ratioStr);
+  });
+
+  const rect = getActiveFrameRect();
+  el.ratioMask.hidden = false;
+
+  if (rect.horizontal) {
+    el.ratioMask.classList.add('horizontal');
+    el.ratioBar1.style.width = `${rect.left}px`;
+    el.ratioBar1.style.height = '100%';
+    el.ratioBar2.style.width = `${rect.left}px`;
+    el.ratioBar2.style.height = '100%';
+  } else {
+    el.ratioMask.classList.remove('horizontal');
+    el.ratioBar1.style.height = `${rect.top}px`;
+    el.ratioBar1.style.width = '100%';
+    el.ratioBar2.style.height = `${rect.top}px`;
+    el.ratioBar2.style.width = '100%';
+  }
+
+  positionHudFromSettings();
+}
+
+// POSISIKAN HUD PREVIEW RELATIF TERHADAP FRAME RASIO AKTIF
+function positionHudFromSettings() {
+  const rect = getActiveFrameRect();
+  const hudW = el.hudPreview.offsetWidth || 200;
+  const hudH = el.hudPreview.offsetHeight || 90;
+
+  let x = rect.left + (settings.watermarkX * rect.width);
+  let y = rect.top + (settings.watermarkY * rect.height);
+
+  // Jaga agar tetap berada di dalam bingkai rasio foto
+  const minX = rect.left + 8;
+  const maxX = Math.max(minX, rect.left + rect.width - hudW - 8);
+  const minY = rect.top + 8;
+  const maxY = Math.max(minY, rect.top + rect.height - hudH - 8);
+
+  x = Math.min(maxX, Math.max(minX, x));
+  y = Math.min(maxY, Math.max(minY, y));
+
+  el.hudPreview.style.left = `${x}px`;
+  el.hudPreview.style.top = `${y}px`;
+}
+
+// INISIALISASI DRAG & DROP BEBAS PADA HUD WATERMARK
+function initDraggableHud() {
+  let isDragging = false;
+  let startPointerX = 0;
+  let startPointerY = 0;
+  let startHudLeft = 0;
+  let startHudTop = 0;
+
+  el.hudPreview.addEventListener('pointerdown', (e) => {
+    isDragging = true;
+    el.hudPreview.classList.add('dragging');
+    el.hudPreview.setPointerCapture(e.pointerId);
+    startPointerX = e.clientX;
+    startPointerY = e.clientY;
+    startHudLeft = el.hudPreview.offsetLeft;
+    startHudTop = el.hudPreview.offsetTop;
+  });
+
+  el.hudPreview.addEventListener('pointermove', (e) => {
+    if (!isDragging) return;
+    const dx = e.clientX - startPointerX;
+    const dy = e.clientY - startPointerY;
+
+    const rect = getActiveFrameRect();
+    const hudW = el.hudPreview.offsetWidth;
+    const hudH = el.hudPreview.offsetHeight;
+
+    const minX = rect.left + 8;
+    const maxX = Math.max(minX, rect.left + rect.width - hudW - 8);
+    const minY = rect.top + 8;
+    const maxY = Math.max(minY, rect.top + rect.height - hudH - 8);
+
+    const newLeft = Math.min(maxX, Math.max(minX, startHudLeft + dx));
+    const newTop = Math.min(maxY, Math.max(minY, startHudTop + dy));
+
+    el.hudPreview.style.left = `${newLeft}px`;
+    el.hudPreview.style.top = `${newTop}px`;
+
+    // Simpan posisi sebagai rasio proporsional (0.0 - 1.0) dalam frame
+    settings.watermarkX = Number(((newLeft - rect.left) / rect.width).toFixed(4));
+    settings.watermarkY = Number(((newTop - rect.top) / rect.height).toFixed(4));
+  });
+
+  const endDrag = (e) => {
+    if (!isDragging) return;
+    isDragging = false;
+    el.hudPreview.classList.remove('dragging');
+    if (el.hudPreview.hasPointerCapture(e.pointerId)) {
+      el.hudPreview.releasePointerCapture(e.pointerId);
+    }
+    saveSettings(true);
+  };
+
+  el.hudPreview.addEventListener('pointerup', endDrag);
+  el.hudPreview.addEventListener('pointercancel', endDrag);
+}
+
+window.setWatermarkPreset = function(preset) {
+  const rect = getActiveFrameRect();
+  const hudW = el.hudPreview.offsetWidth || 220;
+  const hudH = el.hudPreview.offsetHeight || 100;
+  const padX = 16 / rect.width;
+  const padY = 20 / rect.height;
+  const maxX = Math.max(padX, (rect.width - hudW - 16) / rect.width);
+  const maxY = Math.max(padY, (rect.height - hudH - 20) / rect.height);
+
+  if (preset === 'topLeft') {
+    settings.watermarkX = padX;
+    settings.watermarkY = 0.16;
+  } else if (preset === 'topRight') {
+    settings.watermarkX = maxX;
+    settings.watermarkY = 0.16;
+  } else if (preset === 'bottomLeft') {
+    settings.watermarkX = padX;
+    settings.watermarkY = Math.min(maxY, 0.72);
+  } else if (preset === 'bottomRight') {
+    settings.watermarkX = maxX;
+    settings.watermarkY = Math.min(maxY, 0.72);
+  }
+  saveSettings(true);
+  showToast('Posisi watermark diperbarui');
+};
+
+window.addEventListener('resize', updateRatioMask);
+
+function applySettingsToUI() {
+  el.gridGuide.hidden = !settings.grid;
+  el.btnGrid.setAttribute('aria-pressed', String(settings.grid));
+  updateRatioMask();
+  updateHudPreview();
+  requestAnimationFrame(positionHudFromSettings);
+}
+
+function getEffectivePlaceName() {
+  return settings.customPlaceOverride.trim() || currentPlaceName;
+}
+
+function updateHudPreview() {
+  const now = new Date();
+  const effectivePlace = getEffectivePlaceName();
+  el.hudCustomTag.textContent = settings.customText;
+  el.hudPlace.textContent = (settings.showAddress && effectivePlace) ? effectivePlace : '';
+  el.hudDate.textContent = settings.showDate
+    ? now.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+    : '';
+  el.hudTime.textContent = settings.showTime
+    ? now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    : '';
+  if (currentLocation && settings.showCoordinate) {
+    el.hudCoord.textContent = `Lat: ${currentLocation.lat.toFixed(6)} | Lng: ${currentLocation.lng.toFixed(6)}`;
+  } else {
+    el.hudCoord.textContent = '';
+  }
+}
+
+// FITUR UBAH NAMA TEMPAT DENGAN SUARA (WEB SPEECH API)
+function startVoicePlaceInput(targetInputEl = null, triggerBtnEl = null) {
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) {
+    showToast('Browser ini tidak mendukung input suara. Ketik manual di Pengaturan.');
+    return;
+  }
+
+  if (activeRecognition) {
+    activeRecognition.stop();
+    activeRecognition = null;
+    return;
+  }
+
+  const recognition = new SpeechRecognition();
+  recognition.lang = 'id-ID';
+  recognition.interimResults = false;
+  recognition.maxAlternatives = 1;
+  activeRecognition = recognition;
+
+  if (triggerBtnEl) {
+    triggerBtnEl.classList.add('mic-active', 'listening');
+  }
+  showToast('Silakan ucapkan nama tempat...');
+
+  recognition.onresult = (event) => {
+    const transcript = event.results[0][0].transcript.trim();
+    if (transcript) {
+      if (targetInputEl) {
+        targetInputEl.value = transcript;
+      } else {
+        settings.customPlaceOverride = transcript;
+        settings.showAddress = true;
+        saveSettings(true);
+      }
+      showToast(`Nama tempat diubah: "${transcript}"`);
+    }
+  };
+
+  recognition.onerror = (event) => {
+    if (event.error === 'not-allowed') {
+      showToast('Izin mikrofon ditolak oleh browser.');
+    } else if (event.error !== 'aborted') {
+      showToast('Suara tidak terdengar jelas, coba lagi.');
+    }
+  };
+
+  recognition.onend = () => {
+    activeRecognition = null;
+    if (triggerBtnEl) {
+      triggerBtnEl.classList.remove('mic-active', 'listening');
+    }
+  };
+
+  recognition.start();
+}
+
+el.btnQuickVoicePlace.addEventListener('click', () => {
+  startVoicePlaceInput(null, el.btnQuickVoicePlace);
+});
+
+async function fetchReverseGeocode(lat, lng) {
+  const key = makeLatLngKey(lat, lng);
+  const cache = getCache();
+  const now = Date.now();
+  if (cache[key] && (now - cache[key].timestamp) < CACHE_EXPIRE_MS) {
+    return cache[key].name;
+  }
+  try {
+    const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&accept-language=id`);
+    if (!res.ok) throw new Error('HTTP error');
+    const data = await res.json();
+    const name = data.display_name || 'Alamat tidak ditemukan';
+    cache[key] = { timestamp: now, name };
+    saveCache(cache);
+    return name;
+  } catch (err) {
+    showToast('Gagal memuat nama alamat (cek koneksi internet)');
+    return 'Alamat tidak tersedia';
+  }
+}
+
+async function getLocationManual(clearOverride = false) {
+  if (clearOverride) {
+    settings.customPlaceOverride = '';
+    saveSettings(true);
+  }
+  if (!('geolocation' in navigator)) {
+    setStatus('off', 'GPS tidak didukung');
+    return;
+  }
+  setStatus('loading', 'Mencari GPS...');
+  try {
+    const pos = await new Promise((resolve, reject) => {
+      navigator.geolocation.getCurrentPosition(resolve, reject, {
+        enableHighAccuracy: true,
+        timeout: 12000,
+        maximumAge: 5000
+      });
+    });
+    const lat = pos.coords.latitude;
+    const lng = pos.coords.longitude;
+    currentLocation = { lat, lng };
+    updateHudPreview();
+    setStatus('loading', 'Memuat alamat...');
+    currentPlaceName = await fetchReverseGeocode(lat, lng);
+    setStatus('ready', 'GPS & Lokasi Siap');
+    updateHudPreview();
+    requestAnimationFrame(positionHudFromSettings);
+  } catch (e) {
+    setStatus('off', 'GPS nonaktif/gagal');
+    showToast('Gagal mendapatkan lokasi. Pastikan izin GPS aktif.');
+  }
+}
+
+async function startCamera() {
+  el.errorPanel.hidden = true;
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: { ideal: facingMode },
+        width: { ideal: 1920 },
+        height: { ideal: 1080 }
+      },
+      audio: false
+    });
+    el.video.srcObject = stream;
+    el.video.classList.toggle('mirrored', facingMode === 'user');
+    await el.video.play();
+    if (!currentLocation) {
+      getLocationManual(false);
+    } else {
+      setStatus('ready', 'Kamera & GPS Siap');
+    }
+  } catch (err) {
+    setStatus('off', 'Kamera gagal');
+    el.errorPanel.hidden = false;
+    el.errorPanelText.textContent = 'Tidak dapat mengakses kamera. Pastikan izin kamera diberikan dan halaman dibuka melalui HTTPS atau localhost.';
+  }
+}
+
+el.btnRetry.addEventListener('click', startCamera);
+
+el.btnSwitchCam.addEventListener('click', async () => {
+  facingMode = (facingMode === 'environment') ? 'user' : 'environment';
+  await startCamera();
+});
+
+el.btnGrid.addEventListener('click', () => {
+  settings.grid = !settings.grid;
+  saveSettings(true);
+});
+
+el.btnRefreshLocation.addEventListener('click', () => {
+  showToast('Memperbarui GPS & alamat otomatis...');
+  getLocationManual(true);
+});
+
+el.ratioMenu.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-ratio]');
+  if (!btn) return;
+  settings.ratio = btn.dataset.ratio;
+  saveSettings(true);
+});
+
+function wrapCanvasText(ctx, text, maxWidth) {
+  const words = text.split(' ');
+  const lines = [];
+  let currentLine = words[0] || '';
+
+  for (let i = 1; i < words.length; i++) {
+    const word = words[i];
+    const width = ctx.measureText(currentLine + ' ' + word).width;
+    if (width < maxWidth) {
+      currentLine += ' ' + word;
+    } else {
+      lines.push(currentLine);
+      currentLine = word;
+    }
+  }
+  if (currentLine) lines.push(currentLine);
+  return lines;
+}
+
+// GAMBAR WATERMARK SESUAI KOORDINAT GESER BEBAS (watermarkX, watermarkY)
+function drawWatermark(ctx, w, h, meta) {
+  const scaleFactor = Math.max(0.7, w / 1080);
+  const fontSize = Math.round(validateFontSize(settings.fontSize) * scaleFactor);
+  const lineHeight = Math.round(fontSize * 1.32);
+  const margin = Math.max(20, Math.round(w * 0.025));
+
+  ctx.save();
+  ctx.font = `700 ${fontSize}px system-ui, -apple-system, sans-serif`;
+  ctx.fillStyle = settings.textColor;
+  ctx.strokeStyle = settings.strokeColor;
+  ctx.lineWidth = Math.max(2, Math.round(fontSize * 0.12));
+  ctx.lineJoin = 'round';
+  ctx.textBaseline = 'top';
+
+  const rawLines = [];
+  if (settings.customText) rawLines.push(settings.customText.toUpperCase());
+  if (settings.showAddress && meta.placeName) rawLines.push(meta.placeName);
+  if (settings.showDate && meta.dateString) rawLines.push(meta.dateString);
+  if (settings.showTime && meta.timeString) rawLines.push(meta.timeString);
+  if (settings.showCoordinate && meta.locationString) rawLines.push(meta.locationString);
+
+  // Hitung batas lebar maksimum agar teks tidak terpotong di sisi kanan
+  let drawX = Math.round(settings.watermarkX * w);
+  drawX = Math.max(margin, Math.min(w - margin - 120, drawX));
+  const maxTextWidth = Math.max(160, w - drawX - margin);
+
+  const wrappedLines = [];
+  for (const raw of rawLines) {
+    wrappedLines.push(...wrapCanvasText(ctx, raw, maxTextWidth));
+  }
+
+  if (wrappedLines.length === 0) {
+    ctx.restore();
+    return;
+  }
+
+  const totalHeight = wrappedLines.length * lineHeight;
+  let drawY = Math.round(settings.watermarkY * h);
+  drawY = Math.max(margin, Math.min(h - margin - totalHeight, drawY));
+
+  for (const line of wrappedLines) {
+    ctx.strokeText(line, drawX, drawY);
+    ctx.fillText(line, drawX, drawY);
+    drawY += lineHeight;
+  }
+  ctx.restore();
+}
+
+function captureFinalImage() {
+  const vw = el.video.videoWidth;
+  const vh = el.video.videoHeight;
+  if (!vw || !vh) {
+    showToast('Kamera belum siap, tunggu sebentar...');
+    return null;
+  }
+
+  const ratioStr = ALLOWED_RATIOS.includes(settings.ratio) ? settings.ratio : '3:4';
+  const [rw, rh] = ratioStr.split(':').map(Number);
+  let targetW, targetH;
+
+  if (vw / vh > rw / rh) {
+    targetH = vh;
+    targetW = (vh * rw) / rh;
+  } else {
+    targetW = vw;
+    targetH = (vw * rh) / rw;
+  }
+
+  const cap = el.captureCanvas;
+  cap.width = Math.round(targetW);
+  cap.height = Math.round(targetH);
+  const ctx = cap.getContext('2d');
+
+  const sx = (vw - targetW) / 2;
+  const sy = (vh - targetH) / 2;
+
+  ctx.save();
+  if (facingMode === 'user') {
+    ctx.translate(cap.width, 0);
+    ctx.scale(-1, 1);
+  }
+  ctx.drawImage(el.video, sx, sy, targetW, targetH, 0, 0, cap.width, cap.height);
+  ctx.restore();
+
+  const now = new Date();
+  const meta = {
+    dateString: now.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }),
+    timeString: now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + ' WIB',
+    placeName: getEffectivePlaceName() || '',
+    locationString: currentLocation ? `Lat: ${currentLocation.lat.toFixed(6)}, Lng: ${currentLocation.lng.toFixed(6)}` : ''
+  };
+
+  drawWatermark(ctx, cap.width, cap.height, meta);
+  return cap.toDataURL('image/jpeg', settings.jpgQuality);
+}
+
+el.btnShutter.addEventListener('click', () => {
+  const imgData = captureFinalImage();
+  if (!imgData) return;
+  triggerFlash();
+  saveToGallery(imgData);
+  showToast('Foto berhasil diambil!');
+  renderPreviewSheet(imgData);
+});
+
+el.btnPreviewRender.addEventListener('click', () => {
+  const imgData = captureFinalImage();
+  if (!imgData) return;
+  renderPreviewSheet(imgData);
+});
+
+let activePreviewDataUrl = '';
+function renderPreviewSheet(imgData) {
+  activePreviewDataUrl = imgData;
+  openSheet(`
+    <div class="sheet-head">
+      <h3>Preview Hasil Akhir (${settings.ratio})</h3>
+      <button class="icon-btn" onclick="closeSheet()" aria-label="Tutup">✕</button>
+    </div>
+    <img class="preview-img" src="${imgData}" alt="Hasil Jepretan" />
+    <div class="row-btns">
+      <button class="btn-primary" onclick="downloadCurrentImage()">Simpan / Download</button>
+      <button class="btn-ghost" onclick="shareCurrentImage()">Bagikan</button>
+    </div>
+    <p class="meta">Reverse geocoding didukung oleh OpenStreetMap Nominatim</p>
+  `);
+}
+
+window.downloadCurrentImage = function(customData) {
+  const dataUrl = customData || activePreviewDataUrl;
+  if (!dataUrl) return;
+  const a = document.createElement('a');
+  a.href = dataUrl;
+  a.download = `TimeMarker_${new Date().toISOString().slice(0,19).replace(/[:T]/g,'-')}.jpg`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+};
+
+window.shareCurrentImage = async function(customData) {
+  const dataUrl = customData || activePreviewDataUrl;
+  if (!dataUrl) return;
+  if (!navigator.share) {
+    showToast('Fitur bagikan tidak didukung browser ini, silakan Download.');
+    return;
+  }
+  try {
+    const blob = await (await fetch(dataUrl)).blob();
+    const file = new File([blob], `TimeMarker_${Date.now()}.jpg`, { type: 'image/jpeg' });
+    await navigator.share({ title: 'Foto Time & Location Marker', files: [file] });
+  } catch (e) {
+    if (e.name !== 'AbortError') showToast('Gagal membagikan foto.');
+  }
+};
+
+function getGallery() {
+  try { return JSON.parse(localStorage.getItem('photo_gallery_v1')) || []; }
+  catch (e) { return []; }
+}
+
+function saveGallery(g) {
+  try {
+    localStorage.setItem('photo_gallery_v1', JSON.stringify(g));
+    updateGalleryBadge();
+    return true;
+  } catch (e) {
+    showToast('Penyimpanan galeri penuh! Hapus beberapa foto lama.');
+    return false;
+  }
+}
+
+function saveToGallery(imgData) {
+  const gallery = getGallery();
+  gallery.push({ id: Date.now(), img: imgData });
+  while (gallery.length > 15) gallery.shift();
+  saveGallery(gallery);
+}
+
+function updateGalleryBadge() {
+  const g = getGallery();
+  el.galleryBadge.textContent = g.length;
+  if (g.length > 0) {
+    el.galleryThumbnail.src = g[g.length - 1].img;
+    el.galleryThumbnail.hidden = false;
+    el.galleryEmptyIcon.style.display = 'none';
+  } else {
+    el.galleryThumbnail.hidden = true;
+    el.galleryEmptyIcon.style.display = 'block';
+  }
+}
+
+el.btnOpenGalleryThumb.addEventListener('click', openGallerySheet);
+
+function openGallerySheet() {
+  const gallery = getGallery().slice().reverse();
+  let html = `
+    <div class="sheet-head">
+      <h3>Galeri (${gallery.length})</h3>
+      <button class="icon-btn" onclick="closeSheet()">✕</button>
+    </div>
+  `;
+
+  if (gallery.length === 0) {
+    html += `<div class="empty-state">Belum ada foto tersimpan. Tekan tombol shutter untuk memotret.</div>`;
+  } else {
+    html += `<div class="gallery-grid">`;
+    for (const item of gallery) {
+      html += `
+        <div class="gallery-item" onclick="viewGalleryItem(${item.id})">
+          <img src="${item.img}" alt="Foto galeri" loading="lazy" />
+          <button class="delete-btn" title="Hapus" onclick="event.stopPropagation(); deleteGalleryItem(${item.id})">✕</button>
+        </div>
+      `;
+    }
+    html += `</div>`;
+  }
+  openSheet(html);
+}
+
+window.viewGalleryItem = function(id) {
+  const item = getGallery().find(x => x.id === id);
+  if (item) renderPreviewSheet(item.img);
+};
+
+window.deleteGalleryItem = function(id) {
+  if (!confirm('Hapus foto ini dari galeri?')) return;
+  const gallery = getGallery().filter(x => x.id !== id);
+  saveGallery(gallery);
+  openGallerySheet();
+  showToast('Foto dihapus.');
+};
+
+function openSheet(htmlContent) {
+  el.sheetContent.innerHTML = htmlContent;
+  el.sheetBackdrop.hidden = false;
+  requestAnimationFrame(() => el.sheetBackdrop.classList.add('open'));
+}
+
+window.closeSheet = function() {
+  el.sheetBackdrop.classList.remove('open');
+  setTimeout(() => { el.sheetBackdrop.hidden = true; }, 250);
+};
+
+el.sheetBackdrop.addEventListener('click', (e) => {
+  if (e.target === el.sheetBackdrop) closeSheet();
+});
+
+el.btnSettings.addEventListener('click', () => {
+  openSheet(`
+    <div class="sheet-head">
+      <h3>Pengaturan Watermark</h3>
+      <button class="icon-btn" onclick="closeSheet()">✕</button>
+    </div>
+
+    <div class="field">
+      <span>Nama Tempat / Alamat (Suara atau Ketik)</span>
+      <div class="voice-input-row">
+        <input class="form-input" id="inpPlaceOverride" placeholder="${escapeHtml(currentPlaceName || 'Otomatis dari GPS...')}" value="${escapeHtml(settings.customPlaceOverride)}" />
+        <button type="button" class="voice-field-btn" id="btnVoiceInSheet">🎤 Suara</button>
+      </div>
+      <small>Kosongkan untuk memakai alamat GPS otomatis. Tekan 🎤 untuk mendiktekan nama tempat.</small>
+    </div>
+
+    <div class="field">
+      <span>Teks Label / Judul Kustom</span>
+      <input class="form-input" id="inpCustom" placeholder="Contoh: LAPORAN PROYEK / SURVEY" value="${escapeHtml(settings.customText)}" />
+    </div>
+
+    <div class="field">
+      <span>Posisi Cepat Watermark (Atau Geser Langsung di Layar)</span>
+      <div class="seg-group">
+        <button type="button" class="seg-btn" onclick="setWatermarkPreset('topLeft')">Kiri Atas</button>
+        <button type="button" class="seg-btn" onclick="setWatermarkPreset('topRight')">Kanan Atas</button>
+        <button type="button" class="seg-btn" onclick="setWatermarkPreset('bottomLeft')">Kiri Bawah</button>
+        <button type="button" class="seg-btn" onclick="setWatermarkPreset('bottomRight')">Kanan Bawah</button>
+      </div>
+    </div>
+
+    <div class="field-grid">
+      <div class="field">
+        <span>Ukuran Font (${settings.fontMin}-${settings.fontMax})</span>
+        <input class="form-input" type="number" id="inpFont" min="${settings.fontMin}" max="${settings.fontMax}" value="${settings.fontSize}" />
+      </div>
+      <div class="field">
+        <span>Kualitas JPG (0.1-1.0)</span>
+        <input class="form-input" type="number" step="0.05" min="0.1" max="1" id="inpQuality" value="${settings.jpgQuality}" />
+      </div>
+    </div>
+
+    <div class="field-grid">
+      <div class="field">
+        <span>Warna Teks</span>
+        <input class="form-input" type="color" id="inpTextColor" value="${settings.textColor}" />
+      </div>
+      <div class="field">
+        <span>Warna Garis Tepi</span>
+        <input class="form-input" type="color" id="inpStrokeColor" value="${settings.strokeColor}" />
+      </div>
+    </div>
+
+    <div class="field">
+      <span>Elemen yang Ditampilkan</span>
+      <div class="toggle-list">
+        <label class="toggle-row">
+          <span>Tampilkan Alamat / Lokasi</span>
+          <input type="checkbox" id="chkAddress" ${settings.showAddress ? 'checked' : ''} />
+        </label>
+        <label class="toggle-row">
+          <span>Tampilkan Tanggal</span>
+          <input type="checkbox" id="chkDate" ${settings.showDate ? 'checked' : ''} />
+        </label>
+        <label class="toggle-row">
+          <span>Tampilkan Jam (Waktu)</span>
+          <input type="checkbox" id="chkTime" ${settings.showTime ? 'checked' : ''} />
+        </label>
+        <label class="toggle-row">
+          <span>Tampilkan Koordinat Lat/Lng</span>
+          <input type="checkbox" id="chkCoord" ${settings.showCoordinate ? 'checked' : ''} />
+        </label>
+      </div>
+    </div>
+
+    <div class="row-btns">
+      <button class="btn-primary" onclick="saveSettingFromSheet()">Simpan Pengaturan</button>
+      <button class="btn-ghost" onclick="resetSettings(); closeSheet();">Reset</button>
+    </div>
+
+    <div class="row-btns">
+      <button class="btn-sm" onclick="exportSettingsJSON()">Export JSON</button>
+      <button class="btn-sm" onclick="triggerImportSettings()">Import JSON</button>
+    </div>
+  `);
+
+  const btnVoiceInSheet = document.getElementById('btnVoiceInSheet');
+  const inpPlaceOverride = document.getElementById('inpPlaceOverride');
+  btnVoiceInSheet.addEventListener('click', () => {
+    startVoicePlaceInput(inpPlaceOverride, btnVoiceInSheet);
+  });
+});
+
+window.saveSettingFromSheet = function() {
+  settings.customPlaceOverride = document.getElementById('inpPlaceOverride').value.trim();
+  settings.customText = document.getElementById('inpCustom').value.trim();
+  settings.fontSize = validateFontSize(document.getElementById('inpFont').value);
+  settings.jpgQuality = validateQuality(document.getElementById('inpQuality').value);
+  settings.textColor = document.getElementById('inpTextColor').value;
+  settings.strokeColor = document.getElementById('inpStrokeColor').value;
+  settings.showAddress = document.getElementById('chkAddress').checked;
+  settings.showDate = document.getElementById('chkDate').checked;
+  settings.showTime = document.getElementById('chkTime').checked;
+  settings.showCoordinate = document.getElementById('chkCoord').checked;
+
+  saveSettings();
+  closeSheet();
+};
+
+window.exportSettingsJSON = function() {
+  const blob = new Blob([JSON.stringify(settings, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'timemarker-settings.json';
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast('File pengaturan diekspor!');
+};
+
+window.triggerImportSettings = function() {
+  el.importFileInput.click();
+};
+
+el.importFileInput.addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    try {
+      const imported = JSON.parse(ev.target.result);
+      settings = { ...DEFAULT_SETTINGS, ...imported };
+      if (!ALLOWED_RATIOS.includes(settings.ratio)) settings.ratio = '3:4';
+      saveSettings();
+      closeSheet();
+      showToast('Pengaturan berhasil diimpor!');
+    } catch (err) {
+      showToast('File JSON tidak valid!');
+    }
+    el.importFileInput.value = '';
+  };
+  reader.readAsText(file);
+});
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}
+
+loadSettings();
+initDraggableHud();
+updateGalleryBadge();
+setInterval(updateHudPreview, 1000);
+startCamera();
+</script>
+</body>
+</html>
